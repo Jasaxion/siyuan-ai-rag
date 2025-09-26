@@ -1,883 +1,831 @@
+import "./index.scss";
 import {
     Plugin,
-    showMessage,
-    confirm,
-    Dialog,
-    Menu,
-    openTab,
-    adaptHotkey,
-    getFrontend,
-    getBackend,
     Setting,
+    showMessage,
     fetchPost,
-    Protyle,
-    openWindow,
-    IOperation,
-    Constants,
-    openMobileFileById,
-    lockScreen,
-    ICard,
-    ICardData,
-    Custom,
-    exitSiYuan,
-    getModelByDockType,
     getAllEditor,
-    Files,
-    platformUtils,
-    openSetting,
-    openAttributePanel,
-    saveLayout
 } from "siyuan";
-import "./index.scss";
-import {IMenuItem} from "siyuan/types";
+import type {IProtyle} from "siyuan/types/protyle";
 
-const STORAGE_NAME = "menu-config";
-const TAB_TYPE = "custom_tab";
-const DOCK_TYPE = "dock_tab";
+interface PluginSettings {
+    chatApiUrl: string;
+    chatApiKey: string;
+    embeddingApiUrl: string;
+    embeddingApiKey: string;
+    rerankApiUrl: string;
+    rerankApiKey: string;
+    chunkSize: number;
+    chunkOverlap: number;
+    topK: number;
+    systemPrompt: string;
+}
 
-export default class PluginSample extends Plugin {
+interface RagChunk {
+    id: string;
+    docId: string;
+    docTitle: string;
+    hPath: string;
+    content: string;
+    embedding: number[];
+    createdAt: number;
+}
 
-    private custom: () => Custom;
-    private isMobile: boolean;
-    private blockIconEventBindThis = this.blockIconEvent.bind(this);
+interface RagDoc {
+    id: string;
+    title: string;
+    hPath: string;
+    hash: string;
+    updatedAt: number;
+    chunkCount: number;
+}
 
-    updateProtyleToolbar(toolbar: Array<string | IMenuItem>) {
-        toolbar.push("|");
-        toolbar.push({
-            name: "insert-smail-emoji",
-            icon: "iconEmoji",
-            hotkey: "⇧⌘I",
-            tipPosition: "n",
-            tip: this.i18n.insertEmoji,
-            click(protyle: Protyle) {
-                protyle.insert("😊");
-            }
-        });
-        return toolbar;
+interface RagStorePayload {
+    docs: RagDoc[];
+    chunks: RagChunk[];
+}
+
+interface ChatMessage {
+    role: "user" | "assistant";
+    content: string;
+    context?: RetrievedContext[];
+}
+
+interface RetrievedContext {
+    id: string;
+    content: string;
+    docTitle: string;
+    hPath: string;
+    score: number;
+}
+
+const STORAGE_SETTINGS = "settings";
+const STORAGE_RAG = "rag-store";
+const DOCK_TYPE = "siyuan-ai-rag-dock";
+
+const DEFAULT_SETTINGS: PluginSettings = {
+    chatApiUrl: "",
+    chatApiKey: "",
+    embeddingApiUrl: "",
+    embeddingApiKey: "",
+    rerankApiUrl: "",
+    rerankApiKey: "",
+    chunkSize: 600,
+    chunkOverlap: 150,
+    topK: 4,
+    systemPrompt: "You are an assistant that answers questions based on the provided SiYuan documents. Reply in Chinese by default and clearly state if the answer cannot be found in the documents.",
+};
+
+class RagStore {
+    private readonly plugin: Plugin;
+    private state: RagStorePayload = {docs: [], chunks: []};
+
+    constructor(plugin: Plugin) {
+        this.plugin = plugin;
     }
 
-    onload() {
-        this.data[STORAGE_NAME] = {readonlyText: "Readonly"};
+    async load(): Promise<void> {
+        try {
+            const saved = await this.plugin.loadData(STORAGE_RAG);
+            if (saved && typeof saved === "object") {
+                this.state = saved as RagStorePayload;
+            }
+        } catch (error) {
+            console.warn("Failed to load RAG store", error);
+            this.state = {docs: [], chunks: []};
+        }
+    }
 
-        const frontEnd = getFrontend();
-        this.isMobile = frontEnd === "mobile" || frontEnd === "browser-mobile";
-        // 图标的制作参见帮助文档
-        this.addIcons(`<symbol id="iconFace" viewBox="0 0 32 32">
-<path d="M13.667 17.333c0 0.92-0.747 1.667-1.667 1.667s-1.667-0.747-1.667-1.667 0.747-1.667 1.667-1.667 1.667 0.747 1.667 1.667zM20 15.667c-0.92 0-1.667 0.747-1.667 1.667s0.747 1.667 1.667 1.667 1.667-0.747 1.667-1.667-0.747-1.667-1.667-1.667zM29.333 16c0 7.36-5.973 13.333-13.333 13.333s-13.333-5.973-13.333-13.333 5.973-13.333 13.333-13.333 13.333 5.973 13.333 13.333zM14.213 5.493c1.867 3.093 5.253 5.173 9.12 5.173 0.613 0 1.213-0.067 1.787-0.16-1.867-3.093-5.253-5.173-9.12-5.173-0.613 0-1.213 0.067-1.787 0.16zM5.893 12.627c2.28-1.293 4.040-3.4 4.88-5.92-2.28 1.293-4.040 3.4-4.88 5.92zM26.667 16c0-1.040-0.16-2.040-0.44-2.987-0.933 0.2-1.893 0.32-2.893 0.32-4.173 0-7.893-1.92-10.347-4.92-1.4 3.413-4.187 6.093-7.653 7.4 0.013 0.053 0 0.12 0 0.187 0 5.88 4.787 10.667 10.667 10.667s10.667-4.787 10.667-10.667z"></path>
+    async save(): Promise<void> {
+        await this.plugin.saveData(STORAGE_RAG, this.state);
+    }
+
+    getDocs(): RagDoc[] {
+        return this.state.docs.slice().sort((a, b) => b.updatedAt - a.updatedAt);
+    }
+
+    getChunks(): RagChunk[] {
+        return this.state.chunks;
+    }
+
+    getDocById(id: string): RagDoc | undefined {
+        return this.state.docs.find((doc) => doc.id === id);
+    }
+
+    replaceDoc(doc: RagDoc, chunks: RagChunk[]): void {
+        this.state.docs = this.state.docs.filter((item) => item.id !== doc.id).concat({...doc, chunkCount: chunks.length});
+        this.state.chunks = this.state.chunks.filter((item) => item.docId !== doc.id).concat(chunks);
+    }
+
+    removeAll(): void {
+        this.state = {docs: [], chunks: []};
+    }
+
+    removeDoc(docId: string): void {
+        this.state.docs = this.state.docs.filter((doc) => doc.id !== docId);
+        this.state.chunks = this.state.chunks.filter((chunk) => chunk.docId !== docId);
+    }
+
+    getChunkCount(): number {
+        return this.state.chunks.length;
+    }
+}
+
+export default class SiyuanAiRagPlugin extends Plugin {
+    private settings: PluginSettings = {...DEFAULT_SETTINGS};
+    private store: RagStore = new RagStore(this);
+    private chatMessages: ChatMessage[] = [];
+    private chatHistory: Array<{role: "user" | "assistant"; content: string}> = [];
+    private dockElement: HTMLElement | null = null;
+    private messagesContainer: HTMLElement | null = null;
+    private docsContainer: HTMLElement | null = null;
+    private inputElement: HTMLTextAreaElement | null = null;
+    private isProcessing = false;
+
+    async onload(): Promise<void> {
+        await this.restoreSettings();
+        await this.store.load();
+        this.addIcons(`
+<symbol id="iconSparkles" viewBox="0 0 24 24">
+    <path d="M9.5 3.5 8 8l-4.5 1.5L8 11l1.5 4.5L11 11l4.5-1.5L11 8 9.5 3.5zm9 3L17 10l-3.5 1.5L17 13l1.5 3.5L20 13l3.5-1.5L20 10l-1.5-3.5zm-4 9L13 18l-2.5.5L13 19l.5 2.5L15 19l2.5-.5L15 18l-.5-2.5z" fill="currentColor"/>
 </symbol>
-<symbol id="iconSaving" viewBox="0 0 32 32">
-<path d="M20 13.333c0-0.733 0.6-1.333 1.333-1.333s1.333 0.6 1.333 1.333c0 0.733-0.6 1.333-1.333 1.333s-1.333-0.6-1.333-1.333zM10.667 12h6.667v-2.667h-6.667v2.667zM29.333 10v9.293l-3.76 1.253-2.24 7.453h-7.333v-2.667h-2.667v2.667h-7.333c0 0-3.333-11.28-3.333-15.333s3.28-7.333 7.333-7.333h6.667c1.213-1.613 3.147-2.667 5.333-2.667 1.107 0 2 0.893 2 2 0 0.28-0.053 0.533-0.16 0.773-0.187 0.453-0.347 0.973-0.427 1.533l3.027 3.027h2.893zM26.667 12.667h-1.333l-4.667-4.667c0-0.867 0.12-1.72 0.347-2.547-1.293 0.333-2.347 1.293-2.787 2.547h-8.227c-2.573 0-4.667 2.093-4.667 4.667 0 2.507 1.627 8.867 2.68 12.667h2.653v-2.667h8v2.667h2.68l2.067-6.867 3.253-1.093v-4.707z"></path>
+<symbol id="iconSettings" viewBox="0 0 24 24">
+    <path d="M19.14 12.94c.04-.31.06-.63.06-.94s-.02-.63-.06-.94l2.03-1.58a.5.5 0 0 0 .12-.64l-1.92-3.32a.5.5 0 0 0-.6-.22l-2.39.96a7.05 7.05 0 0 0-1.63-.94l-.36-2.54A.5.5 0 0 0 14.32 2h-3.64a.5.5 0 0 0-.5.42l-.36 2.54a7.12 7.12 0 0 0-1.63.94l-2.39-.96a.5.5 0 0 0-.6.22L3.28 8.48a.5.5 0 0 0 .12.64l2.03 1.58c-.04.31-.06.63-.06.94s.02.63.06.94l-2.03 1.58a.5.5 0 0 0-.12.64l1.92 3.32c.14.24.43.34.68.22l2.39-.96c.5.38 1.05.7 1.63.94l.36 2.54c.04.25.25.42.5.42h3.64c.25 0 .46-.17.5-.42l.36-2.54c.58-.24 1.13-.56 1.63-.94l2.39.96c.25.12.54.02.68-.22l1.92-3.32a.5.5 0 0 0-.12-.64l-2.03-1.58zM12 15.5a3.5 3.5 0 1 1 0-7 3.5 3.5 0 0 1 0 7z" fill="currentColor"/>
+</symbol>
+<symbol id="iconTrash" viewBox="0 0 24 24">
+    <path d="M9 3a1 1 0 0 0-1 1v1H4.5a.5.5 0 0 0 0 1H5v13a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V6h.5a.5.5 0 0 0 0-1H16V4a1 1 0 0 0-1-1H9zm1 2V4h4v1H10zm-2 2h10v12a1 1 0 0 1-1 1H8a1 1 0 0 1-1-1V7zm3 2a.5.5 0 0 0-1 0v8a.5.5 0 0 0 1 0V9zm4 0a.5.5 0 0 0-1 0v8a.5.5 0 0 0 1 0V9z" fill="currentColor"/>
 </symbol>`);
+        this.initializeSettingsPanel();
+        this.initializeDock();
+        this.renderDock();
+    }
 
-        this.custom = this.addTab({
-            type: TAB_TYPE,
-            init() {
-                this.element.innerHTML = `<div class="plugin-sample__custom-tab">${this.data.text}</div>`;
-            },
-            beforeDestroy() {
-                console.log("before destroy tab:", TAB_TYPE);
-            },
-            destroy() {
-                console.log("destroy tab:", TAB_TYPE);
+    onunload(): void {
+        this.dockElement = null;
+        this.messagesContainer = null;
+        this.docsContainer = null;
+        this.inputElement = null;
+    }
+
+    private async restoreSettings(): Promise<void> {
+        try {
+            const savedSettings = await this.loadData(STORAGE_SETTINGS);
+            if (savedSettings) {
+                this.settings = {...DEFAULT_SETTINGS, ...savedSettings};
             }
-        });
+        } catch (error) {
+            console.warn("Unable to restore settings", error);
+            this.settings = {...DEFAULT_SETTINGS};
+        }
+    }
 
-        this.addCommand({
-            langKey: "showDialog",
-            hotkey: "⇧⌘O",
-            callback: () => {
-                this.showDialog();
-            },
-        });
+    private initializeSettingsPanel(): void {
+        const settingInputs: Record<keyof PluginSettings, HTMLInputElement> = {} as any;
 
-        this.addCommand({
-            langKey: "getTab",
-            hotkey: "⇧⌘M",
-            globalCallback: () => {
-                console.log(this.getOpenedTab());
-            },
-        });
-        this.addDock({
-            config: {
-                position: "LeftBottom",
-                size: {width: 200, height: 0},
-                icon: "iconSaving",
-                title: "Custom Dock",
-                hotkey: "⌥⌘W",
-            },
-            data: {
-                text: "This is my custom dock"
-            },
-            type: DOCK_TYPE,
-            resize() {
-                console.log(DOCK_TYPE + " resize");
-            },
-            update() {
-                console.log(DOCK_TYPE + " update");
-            },
-            init: (dock) => {
-                if (this.isMobile) {
-                    dock.element.innerHTML = `<div class="toolbar toolbar--border toolbar--dark">
-    <svg class="toolbar__icon"><use xlink:href="#iconEmoji"></use></svg>
-        <div class="toolbar__text">Custom Dock</div>
-    </div>
-    <div class="fn__flex-1 plugin-sample__custom-dock">
-        ${dock.data.text}
-    </div>
-</div>`;
-                } else {
-                    dock.element.innerHTML = `<div class="fn__flex-1 fn__flex-column">
-    <div class="block__icons">
-        <div class="block__logo">
-            <svg class="block__logoicon"><use xlink:href="#iconEmoji"></use></svg>Custom Dock
-        </div>
-        <span class="fn__flex-1 fn__space"></span>
-        <span data-type="min" class="block__icon b3-tooltips b3-tooltips__sw" aria-label="Min ${adaptHotkey("⌘W")}"><svg><use xlink:href="#iconMin"></use></svg></span>
-    </div>
-    <div class="fn__flex-1 plugin-sample__custom-dock">
-        ${dock.data.text}
-    </div>
-</div>`;
-                }
-            },
-            destroy() {
-                console.log("destroy dock:", DOCK_TYPE);
+        const createInput = (key: keyof PluginSettings, label: string, placeholder = "", type = "text") => {
+            const input = document.createElement(key === "chunkSize" || key === "chunkOverlap" || key === "topK" ? "input" : "input");
+            input.className = "b3-text-field fn__block";
+            input.type = type;
+            if (type === "number") {
+                input.min = "0";
             }
-        });
-
-        const textareaElement = document.createElement("textarea");
-        this.setting = new Setting({
-            confirmCallback: () => {
-                this.saveData(STORAGE_NAME, {readonlyText: textareaElement.value});
+            input.placeholder = placeholder;
+            if (typeof this.settings[key] === "number") {
+                input.value = String(this.settings[key]);
+            } else {
+                input.value = this.settings[key] as string;
             }
-        });
-        this.setting.addItem({
-            title: "Readonly text",
-            direction: "row",
-            description: "Open plugin url in browser",
-            createActionElement: () => {
-                textareaElement.className = "b3-text-field fn__block";
-                textareaElement.placeholder = "Readonly text in the menu";
-                textareaElement.value = this.data[STORAGE_NAME].readonlyText;
-                return textareaElement;
-            },
-        });
-        const btnaElement = document.createElement("button");
-        btnaElement.className = "b3-button b3-button--outline fn__flex-center fn__size200";
-        btnaElement.textContent = "Open";
-        btnaElement.addEventListener("click", () => {
-            window.open("https://github.com/siyuan-note/plugin-sample");
-        });
-        this.setting.addItem({
-            title: "Open plugin url",
-            description: "Open plugin url in browser",
-            actionElement: btnaElement,
-        });
+            settingInputs[key] = input;
 
-        this.protyleSlash = [{
-            filter: ["insert emoji 😊", "插入表情 😊", "crbqwx"],
-            html: `<div class="b3-list-item__first"><span class="b3-list-item__text">${this.i18n.insertEmoji}</span><span class="b3-list-item__meta">😊</span></div>`,
-            id: "insertEmoji",
-            callback(protyle: Protyle) {
-                protyle.insert("😊");
-            }
-        }];
-
-        this.protyleOptions = {
-            toolbar: ["block-ref",
-                "a",
-                "|",
-                "text",
-                "strong",
-                "em",
-                "u",
-                "s",
-                "mark",
-                "sup",
-                "sub",
-                "clear",
-                "|",
-                "code",
-                "kbd",
-                "tag",
-                "inline-math",
-                "inline-memo",
-            ],
+            this.setting.addItem({
+                title: label,
+                direction: "column",
+                createActionElement: () => input,
+            });
         };
 
-        console.log(this.i18n.helloPlugin);
-    }
-
-    onLayoutReady() {
-        const topBarElement = this.addTopBar({
-            icon: "iconFace",
-            title: this.i18n.addTopBarIcon,
-            position: "right",
-            callback: () => {
-                if (this.isMobile) {
-                    this.addMenu();
-                } else {
-                    let rect = topBarElement.getBoundingClientRect();
-                    // 如果被隐藏，则使用更多按钮
-                    if (rect.width === 0) {
-                        rect = document.querySelector("#barMore").getBoundingClientRect();
+        this.setting = new Setting({
+            confirmCallback: async () => {
+                const nextSettings: PluginSettings = {...this.settings};
+                (Object.keys(settingInputs) as Array<keyof PluginSettings>).forEach((key) => {
+                    const input = settingInputs[key];
+                    if (!input) {
+                        return;
                     }
-                    if (rect.width === 0) {
-                        rect = document.querySelector("#barPlugins").getBoundingClientRect();
-                    }
-                    this.addMenu(rect);
-                }
-            }
-        });
-        const statusIconTemp = document.createElement("template");
-        statusIconTemp.innerHTML = `<div class="toolbar__item ariaLabel" aria-label="Remove plugin-sample Data">
-    <svg>
-        <use xlink:href="#iconTrashcan"></use>
-    </svg>
-</div>`;
-        statusIconTemp.content.firstElementChild.addEventListener("click", () => {
-            confirm("⚠️", this.i18n.confirmRemove.replace("${name}", this.name), () => {
-                this.removeData(STORAGE_NAME).then(() => {
-                    this.data[STORAGE_NAME] = {readonlyText: "Readonly"};
-                    showMessage(`[${this.name}]: ${this.i18n.removedData}`);
-                });
-            });
-        });
-        this.addStatusBar({
-            element: statusIconTemp.content.firstElementChild as HTMLElement,
-        });
-        this.loadData(STORAGE_NAME);
-        console.log(`frontend: ${getFrontend()}; backend: ${getBackend()}`);
-    }
-
-    onunload() {
-        console.log(this.i18n.byePlugin);
-    }
-
-    uninstall() {
-        console.log("uninstall");
-    }
-
-    async updateCards(options: ICardData) {
-        options.cards.sort((a: ICard, b: ICard) => {
-            if (a.blockID < b.blockID) {
-                return -1;
-            }
-            if (a.blockID > b.blockID) {
-                return 1;
-            }
-            return 0;
-        });
-        return options;
-    }
-
-    /* 自定义设置
-    openSetting() {
-        const dialog = new Dialog({
-            title: this.name,
-            content: `<div class="b3-dialog__content"><textarea class="b3-text-field fn__block" placeholder="readonly text in the menu"></textarea></div>
-<div class="b3-dialog__action">
-    <button class="b3-button b3-button--cancel">${this.i18n.cancel}</button><div class="fn__space"></div>
-    <button class="b3-button b3-button--text">${this.i18n.save}</button>
-</div>`,
-            width: this.isMobile ? "92vw" : "520px",
-        });
-        const inputElement = dialog.element.querySelector("textarea");
-        inputElement.value = this.data[STORAGE_NAME].readonlyText;
-        const btnsElement = dialog.element.querySelectorAll(".b3-button");
-        dialog.bindInput(inputElement, () => {
-            (btnsElement[1] as HTMLButtonElement).click();
-        });
-        inputElement.focus();
-        btnsElement[0].addEventListener("click", () => {
-            dialog.destroy();
-        });
-        btnsElement[1].addEventListener("click", () => {
-            this.saveData(STORAGE_NAME, {readonlyText: inputElement.value});
-            dialog.destroy();
-        });
-    }
-    */
-
-    private eventBusPaste(event: any) {
-        // 如果需异步处理请调用 preventDefault， 否则会进行默认处理
-        event.preventDefault();
-        // 如果使用了 preventDefault，必须调用 resolve，否则程序会卡死
-        event.detail.resolve({
-            textPlain: event.detail.textPlain.trim(),
-        });
-    }
-
-    private eventBusLog({detail}: any) {
-        console.log(detail);
-    }
-
-    private blockIconEvent({detail}: any) {
-        detail.menu.addItem({
-            id: "pluginSample_removeSpace",
-            iconHTML: "",
-            label: this.i18n.removeSpace,
-            click: () => {
-                const doOperations: IOperation[] = [];
-                detail.blockElements.forEach((item: HTMLElement) => {
-                    const editElement = item.querySelector('[contenteditable="true"]');
-                    if (editElement) {
-                        editElement.textContent = editElement.textContent.replace(/ /g, "");
-                        doOperations.push({
-                            id: item.dataset.nodeId,
-                            data: item.outerHTML,
-                            action: "update"
-                        });
+                    if (key === "chunkSize" || key === "chunkOverlap" || key === "topK") {
+                        const value = Number(input.value);
+                        nextSettings[key] = Number.isFinite(value) && value > 0 ? value : DEFAULT_SETTINGS[key];
+                    } else {
+                        nextSettings[key] = input.value.trim();
                     }
                 });
-                detail.protyle.getInstance().transaction(doOperations);
-            }
+                this.settings = nextSettings;
+                await this.saveData(STORAGE_SETTINGS, this.settings);
+                showMessage(this.i18n?.settingsSaved ?? "设置已保存", 3000, "success");
+                this.renderDock();
+            },
+        });
+
+        createInput("chatApiUrl", "ChatLLM API 地址", "https://api.openai.com/v1/chat/completions");
+        createInput("chatApiKey", "ChatLLM API Key", "sk-...", "password");
+        createInput("embeddingApiUrl", "Embedding API 地址", "https://api.openai.com/v1/embeddings");
+        createInput("embeddingApiKey", "Embedding API Key", "sk-...", "password");
+        createInput("rerankApiUrl", "Rerank API 地址 (可选)");
+        createInput("rerankApiKey", "Rerank API Key (可选)", "", "password");
+        createInput("chunkSize", "切分长度 (字符)", "600", "number");
+        createInput("chunkOverlap", "切分重叠 (字符)", "150", "number");
+        createInput("topK", "检索条数", "4", "number");
+        createInput("systemPrompt", "系统提示词", DEFAULT_SETTINGS.systemPrompt);
+    }
+
+    private initializeDock(): void {
+        this.addDock({
+            config: {
+                position: "RightTop",
+                size: {width: 360, height: 0},
+                icon: "iconSparkles",
+                title: "AI 文档助手",
+                hotkey: "⇧⌘Y",
+            },
+            data: {},
+            type: DOCK_TYPE,
+            init: (dock) => {
+                this.dockElement = dock.element;
+                this.renderDock();
+            },
+            destroy: () => {
+                this.dockElement = null;
+            },
         });
     }
 
-    private showDialog() {
-        const dialog = new Dialog({
-            title: `SiYuan ${Constants.SIYUAN_VERSION}`,
-            content: `<div class="b3-dialog__content">
-    <div>appId:</div>
-    <div class="fn__hr"></div>
-    <div class="plugin-sample__time">${this.app.appId}</div>
-    <div class="fn__hr"></div>
-    <div class="fn__hr"></div>
-    <div>API demo:</div>
-    <div class="fn__hr"></div>
-    <div class="plugin-sample__time">System current time: <span id="time"></span></div>
-    <div class="fn__hr"></div>
-    <div class="fn__hr"></div>
-    <div>Protyle demo:</div>
-    <div class="fn__hr"></div>
-    <div id="protyle" style="height: 360px;"></div>
-</div>`,
-            width: this.isMobile ? "92vw" : "560px",
-            height: "540px",
-        });
-        new Protyle(this.app, dialog.element.querySelector("#protyle"), {
-            blockId: this.getEditor().protyle.block.rootID,
-        });
-        fetchPost("/api/system/currentTime", {}, (response) => {
-            dialog.element.querySelector("#time").innerHTML = new Date(response.data).toString();
-        });
-    }
-
-    private addMenu(rect?: DOMRect) {
-        const menu = new Menu("topBarSample", () => {
-            console.log(this.i18n.byeMenu);
-        });
-        menu.addItem({
-            icon: "iconSettings",
-            label: "Open Setting",
-            click: () => {
-                openSetting(this.app);
-            }
-        });
-        menu.addItem({
-            icon: "iconDrag",
-            label: "Open Attribute Panel",
-            click: () => {
-                openAttributePanel({
-                    nodeElement: this.getEditor().protyle.wysiwyg.element.firstElementChild as HTMLElement,
-                    protyle: this.getEditor().protyle,
-                    focusName: "custom",
-                });
-            }
-        });
-        menu.addItem({
-            icon: "iconInfo",
-            label: "Dialog(open doc first)",
-            accelerator: this.commands[0].customHotkey,
-            click: () => {
-                this.showDialog();
-            }
-        });
-        menu.addItem({
-            icon: "iconFocus",
-            label: "Select Opened Doc(open doc first)",
-            click: () => {
-                (getModelByDockType("file") as Files).selectItem(this.getEditor().protyle.notebookId, this.getEditor().protyle.path);
-            }
-        });
-        if (!this.isMobile) {
-            menu.addItem({
-                icon: "iconFace",
-                label: "Open Custom Tab",
-                click: () => {
-                    const tab = openTab({
-                        app: this.app,
-                        custom: {
-                            icon: "iconFace",
-                            title: "Custom Tab",
-                            data: {
-                                text: platformUtils.isHuawei() ? "Hello, Huawei!" : "This is my custom tab",
-                            },
-                            id: this.name + TAB_TYPE
-                        },
-                    });
-                    console.log(tab);
-                }
-            });
-            menu.addItem({
-                icon: "iconImage",
-                label: "Open Asset Tab(First open the Chinese help document)",
-                click: () => {
-                    const tab = openTab({
-                        app: this.app,
-                        asset: {
-                            path: "assets/paragraph-20210512165953-ag1nib4.svg"
-                        }
-                    });
-                    console.log(tab);
-                }
-            });
-            menu.addItem({
-                icon: "iconFile",
-                label: "Open Doc Tab(open doc first)",
-                click: async () => {
-                    const tab = await openTab({
-                        app: this.app,
-                        doc: {
-                            id: this.getEditor().protyle.block.rootID,
-                        }
-                    });
-                    console.log(tab);
-                }
-            });
-            menu.addItem({
-                icon: "iconSearch",
-                label: "Open Search Tab",
-                click: () => {
-                    const tab = openTab({
-                        app: this.app,
-                        search: {
-                            k: "SiYuan"
-                        }
-                    });
-                    console.log(tab);
-                }
-            });
-            menu.addItem({
-                icon: "iconRiffCard",
-                label: "Open Card Tab",
-                click: () => {
-                    const tab = openTab({
-                        app: this.app,
-                        card: {
-                            type: "all"
-                        }
-                    });
-                    console.log(tab);
-                }
-            });
-            menu.addItem({
-                icon: "iconLayout",
-                label: "Open Float Layer(open doc first)",
-                click: () => {
-                    this.addFloatLayer({
-                        refDefs: [{refID: this.getEditor().protyle.block.rootID}],
-                        x: window.innerWidth - 768 - 120,
-                        y: 32,
-                        isBacklink: false
-                    });
-                }
-            });
-            menu.addItem({
-                icon: "iconOpenWindow",
-                label: "Open Doc Window(open doc first)",
-                click: () => {
-                    openWindow({
-                        doc: {id: this.getEditor().protyle.block.rootID}
-                    });
-                }
-            });
-        } else {
-            menu.addItem({
-                icon: "iconFile",
-                label: "Open Doc(open doc first)",
-                click: () => {
-                    openMobileFileById(this.app, this.getEditor().protyle.block.rootID);
-                }
-            });
-        }
-        menu.addItem({
-            icon: "iconLock",
-            label: "Lockscreen",
-            click: () => {
-                lockScreen(this.app);
-            }
-        });
-        menu.addItem({
-            icon: "iconQuit",
-            label: "Exit Application",
-            click: () => {
-                exitSiYuan();
-            }
-        });
-        menu.addItem({
-            icon: "iconDownload",
-            label: "Save Layout",
-            click: () => {
-                saveLayout(() => {
-                    showMessage("Layout saved");
-                });
-            }
-        });
-        menu.addItem({
-            icon: "iconScrollHoriz",
-            label: "Event Bus",
-            type: "submenu",
-            submenu: [{
-                icon: "iconSelect",
-                label: "On ws-main",
-                click: () => {
-                    this.eventBus.on("ws-main", this.eventBusLog);
-                }
-            }, {
-                icon: "iconClose",
-                label: "Off ws-main",
-                click: () => {
-                    this.eventBus.off("ws-main", this.eventBusLog);
-                }
-            }, {
-                icon: "iconSelect",
-                label: "On click-blockicon",
-                click: () => {
-                    this.eventBus.on("click-blockicon", this.blockIconEventBindThis);
-                }
-            }, {
-                icon: "iconClose",
-                label: "Off click-blockicon",
-                click: () => {
-                    this.eventBus.off("click-blockicon", this.blockIconEventBindThis);
-                }
-            }, {
-                icon: "iconSelect",
-                label: "On click-pdf",
-                click: () => {
-                    this.eventBus.on("click-pdf", this.eventBusLog);
-                }
-            }, {
-                icon: "iconClose",
-                label: "Off click-pdf",
-                click: () => {
-                    this.eventBus.off("click-pdf", this.eventBusLog);
-                }
-            }, {
-                icon: "iconSelect",
-                label: "On click-editorcontent",
-                click: () => {
-                    this.eventBus.on("click-editorcontent", this.eventBusLog);
-                }
-            }, {
-                icon: "iconClose",
-                label: "Off click-editorcontent",
-                click: () => {
-                    this.eventBus.off("click-editorcontent", this.eventBusLog);
-                }
-            }, {
-                icon: "iconSelect",
-                label: "On click-editortitleicon",
-                click: () => {
-                    this.eventBus.on("click-editortitleicon", this.eventBusLog);
-                }
-            }, {
-                icon: "iconClose",
-                label: "Off click-editortitleicon",
-                click: () => {
-                    this.eventBus.off("click-editortitleicon", this.eventBusLog);
-                }
-            }, {
-                icon: "iconSelect",
-                label: "On click-flashcard-action",
-                click: () => {
-                    this.eventBus.on("click-flashcard-action", this.eventBusLog);
-                }
-            }, {
-                icon: "iconClose",
-                label: "Off click-flashcard-action",
-                click: () => {
-                    this.eventBus.off("click-flashcard-action", this.eventBusLog);
-                }
-            }, {
-                icon: "iconSelect",
-                label: "On open-noneditableblock",
-                click: () => {
-                    this.eventBus.on("open-noneditableblock", this.eventBusLog);
-                }
-            }, {
-                icon: "iconClose",
-                label: "Off open-noneditableblock",
-                click: () => {
-                    this.eventBus.off("open-noneditableblock", this.eventBusLog);
-                }
-            }, {
-                icon: "iconSelect",
-                label: "On loaded-protyle-static",
-                click: () => {
-                    this.eventBus.on("loaded-protyle-static", this.eventBusLog);
-                }
-            }, {
-                icon: "iconClose",
-                label: "Off loaded-protyle-static",
-                click: () => {
-                    this.eventBus.off("loaded-protyle-static", this.eventBusLog);
-                }
-            }, {
-                icon: "iconSelect",
-                label: "On loaded-protyle-dynamic",
-                click: () => {
-                    this.eventBus.on("loaded-protyle-dynamic", this.eventBusLog);
-                }
-            }, {
-                icon: "iconClose",
-                label: "Off loaded-protyle-dynamic",
-                click: () => {
-                    this.eventBus.off("loaded-protyle-dynamic", this.eventBusLog);
-                }
-            }, {
-                icon: "iconSelect",
-                label: "On switch-protyle",
-                click: () => {
-                    this.eventBus.on("switch-protyle", this.eventBusLog);
-                }
-            }, {
-                icon: "iconClose",
-                label: "Off switch-protyle",
-                click: () => {
-                    this.eventBus.off("switch-protyle", this.eventBusLog);
-                }
-            }, {
-                icon: "iconSelect",
-                label: "On destroy-protyle",
-                click: () => {
-                    this.eventBus.on("destroy-protyle", this.eventBusLog);
-                }
-            }, {
-                icon: "iconClose",
-                label: "Off destroy-protyle",
-                click: () => {
-                    this.eventBus.off("destroy-protyle", this.eventBusLog);
-                }
-            }, {
-                icon: "iconSelect",
-                label: "On open-menu-doctree",
-                click: () => {
-                    this.eventBus.on("open-menu-doctree", this.eventBusLog);
-                }
-            }, {
-                icon: "iconClose",
-                label: "Off open-menu-doctree",
-                click: () => {
-                    this.eventBus.off("open-menu-doctree", this.eventBusLog);
-                }
-            }, {
-                icon: "iconSelect",
-                label: "On open-menu-blockref",
-                click: () => {
-                    this.eventBus.on("open-menu-blockref", this.eventBusLog);
-                }
-            }, {
-                icon: "iconClose",
-                label: "Off open-menu-blockref",
-                click: () => {
-                    this.eventBus.off("open-menu-blockref", this.eventBusLog);
-                }
-            }, {
-                icon: "iconSelect",
-                label: "On open-menu-fileannotationref",
-                click: () => {
-                    this.eventBus.on("open-menu-fileannotationref", this.eventBusLog);
-                }
-            }, {
-                icon: "iconClose",
-                label: "Off open-menu-fileannotationref",
-                click: () => {
-                    this.eventBus.off("open-menu-fileannotationref", this.eventBusLog);
-                }
-            }, {
-                icon: "iconSelect",
-                label: "On open-menu-tag",
-                click: () => {
-                    this.eventBus.on("open-menu-tag", this.eventBusLog);
-                }
-            }, {
-                icon: "iconClose",
-                label: "Off open-menu-tag",
-                click: () => {
-                    this.eventBus.off("open-menu-tag", this.eventBusLog);
-                }
-            }, {
-                icon: "iconSelect",
-                label: "On open-menu-link",
-                click: () => {
-                    this.eventBus.on("open-menu-link", this.eventBusLog);
-                }
-            }, {
-                icon: "iconClose",
-                label: "Off open-menu-link",
-                click: () => {
-                    this.eventBus.off("open-menu-link", this.eventBusLog);
-                }
-            }, {
-                icon: "iconSelect",
-                label: "On open-menu-image",
-                click: () => {
-                    this.eventBus.on("open-menu-image", this.eventBusLog);
-                }
-            }, {
-                icon: "iconClose",
-                label: "Off open-menu-image",
-                click: () => {
-                    this.eventBus.off("open-menu-image", this.eventBusLog);
-                }
-            }, {
-                icon: "iconSelect",
-                label: "On open-menu-av",
-                click: () => {
-                    this.eventBus.on("open-menu-av", this.eventBusLog);
-                }
-            }, {
-                icon: "iconClose",
-                label: "Off open-menu-av",
-                click: () => {
-                    this.eventBus.off("open-menu-av", this.eventBusLog);
-                }
-            }, {
-                icon: "iconSelect",
-                label: "On open-menu-content",
-                click: () => {
-                    this.eventBus.on("open-menu-content", this.eventBusLog);
-                }
-            }, {
-                icon: "iconClose",
-                label: "Off open-menu-content",
-                click: () => {
-                    this.eventBus.off("open-menu-content", this.eventBusLog);
-                }
-            }, {
-                icon: "iconSelect",
-                label: "On open-menu-breadcrumbmore",
-                click: () => {
-                    this.eventBus.on("open-menu-breadcrumbmore", this.eventBusLog);
-                }
-            }, {
-                icon: "iconClose",
-                label: "Off open-menu-breadcrumbmore",
-                click: () => {
-                    this.eventBus.off("open-menu-breadcrumbmore", this.eventBusLog);
-                }
-            }, {
-                icon: "iconSelect",
-                label: "On open-menu-inbox",
-                click: () => {
-                    this.eventBus.on("open-menu-inbox", this.eventBusLog);
-                }
-            }, {
-                icon: "iconClose",
-                label: "Off open-menu-inbox",
-                click: () => {
-                    this.eventBus.off("open-menu-inbox", this.eventBusLog);
-                }
-            }, {
-                icon: "iconSelect",
-                label: "On input-search",
-                click: () => {
-                    this.eventBus.on("input-search", this.eventBusLog);
-                }
-            }, {
-                icon: "iconClose",
-                label: "Off input-search",
-                click: () => {
-                    this.eventBus.off("input-search", this.eventBusLog);
-                }
-            }, {
-                icon: "iconSelect",
-                label: "On paste",
-                click: () => {
-                    this.eventBus.on("paste", this.eventBusPaste);
-                }
-            }, {
-                icon: "iconClose",
-                label: "Off paste",
-                click: () => {
-                    this.eventBus.off("paste", this.eventBusPaste);
-                }
-            }, {
-                icon: "iconSelect",
-                label: "On open-siyuan-url-plugin",
-                click: () => {
-                    this.eventBus.on("open-siyuan-url-plugin", this.eventBusLog);
-                }
-            }, {
-                icon: "iconClose",
-                label: "Off open-siyuan-url-plugin",
-                click: () => {
-                    this.eventBus.off("open-siyuan-url-plugin", this.eventBusLog);
-                }
-            }, {
-                icon: "iconSelect",
-                label: "On open-siyuan-url-block",
-                click: () => {
-                    this.eventBus.on("open-siyuan-url-block", this.eventBusLog);
-                }
-            }, {
-                icon: "iconClose",
-                label: "Off open-siyuan-url-block",
-                click: () => {
-                    this.eventBus.off("open-siyuan-url-block", this.eventBusLog);
-                }
-            }, {
-                icon: "iconSelect",
-                label: "On opened-notebook",
-                click: () => {
-                    this.eventBus.on("opened-notebook", this.eventBusLog);
-                }
-            }, {
-                icon: "iconClose",
-                label: "Off opened-notebook",
-                click: () => {
-                    this.eventBus.off("opened-notebook", this.eventBusLog);
-                }
-            }, {
-                icon: "iconSelect",
-                label: "On closed-notebook",
-                click: () => {
-                    this.eventBus.on("closed-notebook", this.eventBusLog);
-                }
-            }, {
-                icon: "iconClose",
-                label: "Off closed-notebook",
-                click: () => {
-                    this.eventBus.off("closed-notebook", this.eventBusLog);
-                }
-            }]
-        });
-        menu.addSeparator();
-        menu.addItem({
-            icon: "iconSparkles",
-            label: this.data[STORAGE_NAME].readonlyText || "Readonly",
-            type: "readonly",
-        });
-        if (this.isMobile) {
-            menu.fullscreen();
-        } else {
-            menu.open({
-                x: rect.right,
-                y: rect.bottom,
-                isLeft: true,
-            });
-        }
-    }
-
-    private getEditor() {
-        const editors = getAllEditor();
-        if (editors.length === 0) {
-            showMessage("please open doc first");
+    private renderDock(): void {
+        if (!this.dockElement) {
             return;
         }
-        return editors[0];
+        this.dockElement.innerHTML = "";
+
+        const container = document.createElement("div");
+        container.className = "rag-plugin";
+
+        const header = document.createElement("div");
+        header.className = "rag-plugin__header";
+
+        const titleWrapper = document.createElement("div");
+        titleWrapper.className = "rag-plugin__title-block";
+        const title = document.createElement("div");
+        title.className = "rag-plugin__title";
+        title.textContent = "文档对话";
+        const subtitle = document.createElement("div");
+        subtitle.className = "rag-plugin__subtitle";
+        subtitle.textContent = this.store.getChunkCount() > 0 ? `${this.store.getChunkCount()} 个片段已索引` : "尚未索引任何文档";
+        titleWrapper.append(title, subtitle);
+
+        const actions = document.createElement("div");
+        actions.className = "rag-plugin__actions";
+
+        const indexButton = document.createElement("button");
+        indexButton.type = "button";
+        indexButton.className = "rag-plugin__btn";
+        indexButton.textContent = this.isProcessing ? "索引中..." : "索引当前文档";
+        indexButton.disabled = this.isProcessing;
+        indexButton.addEventListener("click", () => {
+            void this.handleIndexActiveDocument();
+        });
+
+        const clearButton = document.createElement("button");
+        clearButton.type = "button";
+        clearButton.className = "rag-plugin__btn rag-plugin__btn--secondary";
+        clearButton.textContent = "清空库";
+        clearButton.addEventListener("click", async () => {
+            this.store.removeAll();
+            await this.store.save();
+            showMessage("已清空向量库", 2500, "info");
+            this.renderDock();
+        });
+
+        const settingsButton = document.createElement("button");
+        settingsButton.type = "button";
+        settingsButton.className = "rag-plugin__icon-btn";
+        settingsButton.innerHTML = "<svg class=\"rag-plugin__icon\"><use xlink:href=\"#iconSettings\"></use></svg>";
+        settingsButton.addEventListener("click", () => {
+            this.setting.open(this.displayName);
+        });
+
+        actions.append(indexButton, clearButton, settingsButton);
+        header.append(titleWrapper, actions);
+        container.append(header);
+
+        const docsSection = document.createElement("div");
+        docsSection.className = "rag-plugin__docs";
+        const docsHeader = document.createElement("div");
+        docsHeader.className = "rag-plugin__docs-header";
+        docsHeader.textContent = "已索引文档";
+        docsSection.append(docsHeader);
+
+        const docsList = document.createElement("div");
+        docsList.className = "rag-plugin__docs-list";
+        const docs = this.store.getDocs();
+        if (docs.length === 0) {
+            const empty = document.createElement("div");
+            empty.className = "rag-plugin__empty";
+            empty.textContent = "暂无索引，请先在上方索引当前文档";
+            docsList.append(empty);
+        } else {
+            docs.forEach((doc) => {
+                const item = document.createElement("div");
+                item.className = "rag-plugin__doc";
+
+                const meta = document.createElement("div");
+                meta.className = "rag-plugin__doc-meta";
+                const name = document.createElement("div");
+                name.className = "rag-plugin__doc-name";
+                name.textContent = doc.title || doc.hPath || doc.id;
+                const path = document.createElement("div");
+                path.className = "rag-plugin__doc-path";
+                path.textContent = doc.hPath;
+                meta.append(name, path);
+
+                const badge = document.createElement("span");
+                badge.className = "rag-plugin__badge";
+                badge.textContent = `${doc.chunkCount} 片段`;
+
+                const remove = document.createElement("button");
+                remove.type = "button";
+                remove.className = "rag-plugin__icon-btn";
+                remove.innerHTML = "<svg class=\"rag-plugin__icon\"><use xlink:href=\"#iconTrash\"></use></svg>";
+                remove.addEventListener("click", async (event) => {
+                    event.stopPropagation();
+                    this.store.removeDoc(doc.id);
+                    await this.store.save();
+                    showMessage(`已移除 ${doc.title}`, 2500, "info");
+                    this.renderDock();
+                });
+
+                item.append(meta, badge, remove);
+                docsList.append(item);
+            });
+        }
+        docsSection.append(docsList);
+        container.append(docsSection);
+
+        const messageWrapper = document.createElement("div");
+        messageWrapper.className = "rag-plugin__messages";
+        this.messagesContainer = messageWrapper;
+        container.append(messageWrapper);
+
+        const form = document.createElement("form");
+        form.className = "rag-plugin__form";
+        form.addEventListener("submit", (event) => {
+            event.preventDefault();
+            if (!this.inputElement || this.isProcessing) {
+                return;
+            }
+            const value = this.inputElement.value.trim();
+            if (!value) {
+                return;
+            }
+            this.inputElement.value = "";
+            void this.handleQuestion(value);
+        });
+
+        const textarea = document.createElement("textarea");
+        textarea.className = "rag-plugin__input";
+        textarea.placeholder = "请输入您的问题，Enter 发送";
+        textarea.addEventListener("keydown", (event) => {
+            if (event.key === "Enter" && !event.shiftKey) {
+                event.preventDefault();
+                form.requestSubmit();
+            }
+        });
+        this.inputElement = textarea;
+
+        const formActions = document.createElement("div");
+        formActions.className = "rag-plugin__form-actions";
+        const hint = document.createElement("span");
+        hint.className = "rag-plugin__hint";
+        hint.textContent = "Shift+Enter 换行";
+        const submit = document.createElement("button");
+        submit.type = "submit";
+        submit.className = "rag-plugin__btn rag-plugin__btn--primary";
+        submit.textContent = "发送";
+        submit.disabled = this.isProcessing;
+        formActions.append(hint, submit);
+
+        form.append(textarea, formActions);
+        container.append(form);
+
+        this.dockElement.append(container);
+        this.docsContainer = docsList;
+        this.renderMessages();
+    }
+
+    private renderMessages(): void {
+        if (!this.messagesContainer) {
+            return;
+        }
+        this.messagesContainer.innerHTML = "";
+        if (this.chatMessages.length === 0) {
+            const placeholder = document.createElement("div");
+            placeholder.className = "rag-plugin__empty";
+            placeholder.textContent = "开始对话，AI 将基于已索引的文档回答问题";
+            this.messagesContainer.append(placeholder);
+            return;
+        }
+
+        this.chatMessages.forEach((message) => {
+            const bubble = document.createElement("div");
+            bubble.className = `rag-plugin__message rag-plugin__message--${message.role}`;
+            const body = document.createElement("div");
+            body.className = "rag-plugin__message-body";
+            body.textContent = message.content;
+            bubble.append(body);
+
+            if (message.role === "assistant" && message.context && message.context.length > 0) {
+                const contextWrapper = document.createElement("div");
+                contextWrapper.className = "rag-plugin__context";
+                const title = document.createElement("div");
+                title.className = "rag-plugin__context-title";
+                title.textContent = "参考片段";
+                contextWrapper.append(title);
+
+                message.context.forEach((ctx, index) => {
+                    const ctxItem = document.createElement("div");
+                    ctxItem.className = "rag-plugin__context-item";
+                    const ctxHeader = document.createElement("div");
+                    ctxHeader.className = "rag-plugin__context-header";
+                    ctxHeader.textContent = `#${index + 1} · ${ctx.docTitle}`;
+                    const ctxBody = document.createElement("div");
+                    ctxBody.className = "rag-plugin__context-body";
+                    ctxBody.textContent = ctx.content;
+                    const score = document.createElement("div");
+                    score.className = "rag-plugin__context-score";
+                    score.textContent = `相关度 ${ctx.score.toFixed(3)}`;
+                    ctxItem.append(ctxHeader, ctxBody, score);
+                    contextWrapper.append(ctxItem);
+                });
+                bubble.append(contextWrapper);
+            }
+            this.messagesContainer?.append(bubble);
+        });
+
+        this.messagesContainer.scrollTop = this.messagesContainer.scrollHeight;
+    }
+
+    private async handleIndexActiveDocument(): Promise<void> {
+        if (this.isProcessing) {
+            return;
+        }
+        if (!this.settings.embeddingApiUrl) {
+            showMessage("请先在设置中配置 Embedding API", 3500, "warning");
+            return;
+        }
+        this.isProcessing = true;
+        this.renderDock();
+        try {
+            const active = this.getActiveProtyle();
+            if (!active?.id) {
+                showMessage("未检测到打开的文档", 3000, "warning");
+                return;
+            }
+            const docId = active.options?.blockId || active.options?.rootId || active.block?.rootID || active.id;
+            if (!docId) {
+                showMessage("无法获取文档 ID", 3000, "danger");
+                return;
+            }
+            const exportData = await this.requestSiyuan<{hPath: string; content: string}>("/api/export/exportMdContent", {id: docId});
+            const docTitle = this.extractDocTitle(exportData.hPath, exportData.content);
+            const hash = await this.computeHash(exportData.content);
+            const existing = this.store.getDocById(docId);
+            if (existing && existing.hash === hash) {
+                showMessage("文档内容未变化，跳过重新索引", 3000, "info");
+                return;
+            }
+            const segments = this.splitContent(exportData.content);
+            if (segments.length === 0) {
+                showMessage("未能从文档中拆分出有效内容", 3000, "warning");
+                return;
+            }
+            const embeddings = await this.fetchEmbeddings(segments.map((segment) => segment.content));
+            if (embeddings.length !== segments.length) {
+                throw new Error("Embedding 数量与分段数量不一致");
+            }
+            const chunks: RagChunk[] = segments.map((segment, index) => ({
+                id: `${docId}-${Date.now()}-${index}`,
+                docId,
+                docTitle,
+                hPath: exportData.hPath,
+                content: segment.content,
+                embedding: this.normalizeVector(embeddings[index]),
+                createdAt: Date.now(),
+            }));
+            this.store.replaceDoc({
+                id: docId,
+                title: docTitle,
+                hPath: exportData.hPath,
+                hash,
+                updatedAt: Date.now(),
+                chunkCount: chunks.length,
+            }, chunks);
+            await this.store.save();
+            showMessage(`已索引文档：${docTitle}`, 3000, "success");
+            this.renderDock();
+        } catch (error) {
+            console.error(error);
+            showMessage(`索引失败：${(error as Error).message}`, 4500, "danger");
+        } finally {
+            this.isProcessing = false;
+            this.renderDock();
+        }
+    }
+
+    private async handleQuestion(question: string): Promise<void> {
+        if (this.isProcessing) {
+            return;
+        }
+        if (!this.settings.chatApiUrl) {
+            showMessage("请先在设置中配置 ChatLLM API", 3500, "warning");
+            return;
+        }
+        if (!this.settings.embeddingApiUrl) {
+            showMessage("请先在设置中配置 Embedding API", 3500, "warning");
+            return;
+        }
+        if (this.store.getChunkCount() === 0) {
+            showMessage("请先索引至少一个文档", 3500, "warning");
+            return;
+        }
+        this.isProcessing = true;
+        this.renderDock();
+        try {
+            this.chatMessages.push({role: "user", content: question});
+            this.renderMessages();
+            const contexts = await this.retrieveContext(question);
+            const prompt = this.composePrompt(question, contexts);
+            const messages = this.buildChatMessages(prompt);
+            const answer = await this.invokeChatApi(messages, contexts);
+            this.chatHistory.push({role: "user", content: question});
+            this.chatHistory.push({role: "assistant", content: answer});
+            this.chatMessages.push({role: "assistant", content: answer, context: contexts});
+            this.renderMessages();
+        } catch (error) {
+            console.error(error);
+            showMessage(`对话失败：${(error as Error).message}`, 4500, "danger");
+        } finally {
+            this.isProcessing = false;
+            this.renderDock();
+        }
+    }
+
+    private buildChatMessages(prompt: string): Array<{role: string; content: string}> {
+        const messages: Array<{role: string; content: string}> = [];
+        if (this.settings.systemPrompt) {
+            messages.push({role: "system", content: this.settings.systemPrompt});
+        }
+        this.chatHistory.forEach((msg) => messages.push(msg));
+        messages.push({role: "user", content: prompt});
+        return messages;
+    }
+
+    private composePrompt(question: string, contexts: RetrievedContext[]): string {
+        const contextText = contexts
+            .map((context, index) => `【片段 ${index + 1}｜${context.docTitle}】\n${context.content}`)
+            .join("\n\n");
+        return `请根据以下来自思源笔记的片段回答问题。仅使用片段中的内容作答，如果信息不足请明确说明。\n\n${contextText}\n\n用户问题：${question}`;
+    }
+
+    private async retrieveContext(query: string): Promise<RetrievedContext[]> {
+        const [embedding] = await this.fetchEmbeddings([query]);
+        const normalized = this.normalizeVector(embedding);
+        const scored = this.store.getChunks().map((chunk) => ({
+            chunk,
+            score: this.cosineSimilarity(normalized, chunk.embedding),
+        }));
+        scored.sort((a, b) => b.score - a.score);
+        let top = scored.slice(0, Math.max(1, this.settings.topK));
+
+        if (this.settings.rerankApiUrl) {
+            try {
+                const reranked = await this.invokeRerankApi(query, top.map((item) => item.chunk.content));
+                if (reranked && reranked.length) {
+                    const byIndex = reranked
+                        .map((item) => ({
+                            item: top[item.index] ?? null,
+                            score: item.score,
+                        }))
+                        .filter((entry) => entry.item !== null) as Array<{item: typeof top[number]; score: number}>;
+                    byIndex.sort((a, b) => b.score - a.score);
+                    top = byIndex.map((entry) => ({chunk: entry.item.chunk, score: entry.score}));
+                }
+            } catch (error) {
+                console.warn("Rerank API 调用失败，使用原始相似度", error);
+            }
+        }
+
+        return top.map(({chunk, score}) => ({
+            id: chunk.id,
+            content: chunk.content,
+            docTitle: chunk.docTitle,
+            hPath: chunk.hPath,
+            score,
+        }));
+    }
+
+    private async fetchEmbeddings(texts: string[]): Promise<number[][]> {
+        if (!this.settings.embeddingApiUrl) {
+            throw new Error("Embedding API 未配置");
+        }
+        const headers: Record<string, string> = {
+            "Content-Type": "application/json",
+        };
+        if (this.settings.embeddingApiKey) {
+            headers.Authorization = `Bearer ${this.settings.embeddingApiKey}`;
+        }
+        const response = await fetch(this.settings.embeddingApiUrl, {
+            method: "POST",
+            headers,
+            body: JSON.stringify({input: texts}),
+        });
+        if (!response.ok) {
+            throw new Error(`Embedding API 请求失败：${response.status} ${response.statusText}`);
+        }
+        const data = await response.json();
+        if (Array.isArray(data)) {
+            return data as number[][];
+        }
+        if (Array.isArray(data?.data)) {
+            return data.data.map((item: any) => item.embedding || item.vector || item.values);
+        }
+        if (Array.isArray(data?.embeddings)) {
+            return data.embeddings;
+        }
+        throw new Error("Embedding API 返回格式无效");
+    }
+
+    private async invokeChatApi(messages: Array<{role: string; content: string}>, contexts: RetrievedContext[]): Promise<string> {
+        const headers: Record<string, string> = {
+            "Content-Type": "application/json",
+        };
+        if (this.settings.chatApiKey) {
+            headers.Authorization = `Bearer ${this.settings.chatApiKey}`;
+        }
+        const payload: any = {
+            messages,
+            context: contexts.map((context) => ({
+                id: context.id,
+                content: context.content,
+                docTitle: context.docTitle,
+                hPath: context.hPath,
+                score: context.score,
+            })),
+        };
+        const response = await fetch(this.settings.chatApiUrl, {
+            method: "POST",
+            headers,
+            body: JSON.stringify(payload),
+        });
+        if (!response.ok) {
+            throw new Error(`Chat API 请求失败：${response.status} ${response.statusText}`);
+        }
+        const data = await response.json();
+        if (typeof data === "string") {
+            return data;
+        }
+        if (typeof data?.answer === "string") {
+            return data.answer;
+        }
+        const firstChoice = data?.choices?.[0]?.message?.content;
+        if (typeof firstChoice === "string") {
+            return firstChoice;
+        }
+        if (typeof data?.output_text === "string") {
+            return data.output_text;
+        }
+        throw new Error("Chat API 返回格式无效");
+    }
+
+    private async invokeRerankApi(query: string, documents: string[]): Promise<Array<{index: number; score: number}>> {
+        if (!this.settings.rerankApiUrl) {
+            return [];
+        }
+        const headers: Record<string, string> = {
+            "Content-Type": "application/json",
+        };
+        if (this.settings.rerankApiKey) {
+            headers.Authorization = `Bearer ${this.settings.rerankApiKey}`;
+        }
+        const response = await fetch(this.settings.rerankApiUrl, {
+            method: "POST",
+            headers,
+            body: JSON.stringify({query, documents}),
+        });
+        if (!response.ok) {
+            throw new Error(`Rerank API 请求失败：${response.status} ${response.statusText}`);
+        }
+        const data = await response.json();
+        if (Array.isArray(data)) {
+            return data;
+        }
+        if (Array.isArray(data?.results)) {
+            return data.results.map((item: any, index: number) => ({
+                index: typeof item.index === "number" ? item.index : index,
+                score: typeof item.score === "number" ? item.score : Number(item.relevance ?? 0),
+            }));
+        }
+        throw new Error("Rerank API 返回格式无效");
+    }
+
+    private extractDocTitle(hPath: string, content: string): string {
+        const cleaned = (hPath || "").split("/").filter(Boolean);
+        if (cleaned.length > 0) {
+            return cleaned[cleaned.length - 1];
+        }
+        const match = content.match(/^#\s+(.+)/m);
+        if (match) {
+            return match[1].trim();
+        }
+        return hPath || "未命名文档";
+    }
+
+    private splitContent(content: string): Array<{content: string}> {
+        const normalized = content.replace(/\r\n/g, "\n").trim();
+        if (!normalized) {
+            return [];
+        }
+        const paragraphs = normalized.split(/\n{2,}/).map((item) => item.trim()).filter(Boolean);
+        const chunks: Array<{content: string}> = [];
+        const chunkSize = Math.max(200, this.settings.chunkSize);
+        const overlap = Math.min(Math.floor(chunkSize / 2), this.settings.chunkOverlap);
+        let buffer = "";
+        paragraphs.forEach((paragraph) => {
+            const paragraphWithBreak = paragraph + "\n\n";
+            if ((buffer + paragraphWithBreak).length <= chunkSize) {
+                buffer += paragraphWithBreak;
+            } else {
+                if (buffer) {
+                    chunks.push({content: buffer.trim()});
+                }
+                let slice = paragraphWithBreak;
+                while (slice.length > chunkSize) {
+                    const part = slice.slice(0, chunkSize);
+                    chunks.push({content: part.trim()});
+                    slice = slice.slice(chunkSize - overlap);
+                }
+                buffer = slice;
+            }
+        });
+        if (buffer) {
+            chunks.push({content: buffer.trim()});
+        }
+        return chunks;
+    }
+
+    private normalizeVector(vector: number[]): number[] {
+        const norm = Math.sqrt(vector.reduce((sum, value) => sum + value * value, 0));
+        if (!norm || !Number.isFinite(norm)) {
+            return vector.map(() => 0);
+        }
+        return vector.map((value) => value / norm);
+    }
+
+    private cosineSimilarity(a: number[], b: number[]): number {
+        const length = Math.min(a.length, b.length);
+        let dot = 0;
+        for (let i = 0; i < length; i++) {
+            dot += a[i] * b[i];
+        }
+        return dot;
+    }
+
+    private getActiveProtyle(): IProtyle | null {
+        try {
+            const editors = getAllEditor();
+            if (Array.isArray(editors) && editors.length > 0) {
+                const active = editors[0] as IProtyle;
+                return active;
+            }
+        } catch (error) {
+            console.warn("获取 Protyle 失败", error);
+        }
+        return null;
+    }
+
+    private async requestSiyuan<T>(url: string, payload: any): Promise<T> {
+        return await new Promise((resolve, reject) => {
+            fetchPost(url, payload, (response) => {
+                if (response?.code === 0) {
+                    resolve(response.data as T);
+                } else {
+                    reject(new Error(response?.msg || "未知错误"));
+                }
+            });
+        });
+    }
+
+    private async computeHash(text: string): Promise<string> {
+        const encoder = new TextEncoder();
+        const data = encoder.encode(text);
+        const digest = await crypto.subtle.digest("SHA-256", data);
+        return Array.from(new Uint8Array(digest)).map((value) => value.toString(16).padStart(2, "0")).join("");
     }
 }

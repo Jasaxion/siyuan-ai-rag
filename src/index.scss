@@ -1,22 +1,285 @@
-.plugin-sample {
-  &__custom-tab {
-    background-color: var(--b3-theme-background);
-    height: 100%;
-    width: 100%;
-    display: flex;
-    justify-content: center;
-    align-items: center;
-  }
+.rag-plugin {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  background: var(--b3-theme-background);
+  color: var(--b3-theme-on-background);
+  font-size: 13px;
+}
 
-  &__custom-dock {
-    display: flex;
-    justify-content: center;
-    align-items: center;
-  }
+.rag-plugin__header {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  padding: 12px 12px 10px;
+  border-bottom: 1px solid var(--b3-border-color);
+  gap: 12px;
+}
 
-  &__time {
-    background: var(--b3-card-info-background);
-    border-radius: 4px;
-    padding: 2px 8px;
-  }
+.rag-plugin__title-block {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.rag-plugin__title {
+  font-size: 15px;
+  font-weight: 600;
+  color: var(--b3-theme-on-background);
+}
+
+.rag-plugin__subtitle {
+  font-size: 12px;
+  color: var(--b3-theme-on-surface);
+}
+
+.rag-plugin__actions {
+  display: flex;
+  gap: 6px;
+  flex-wrap: nowrap;
+}
+
+.rag-plugin__btn {
+  border: 1px solid var(--b3-border-color);
+  background: var(--b3-theme-surface);
+  color: var(--b3-theme-on-surface);
+  padding: 4px 10px;
+  border-radius: 6px;
+  font-size: 12px;
+  cursor: pointer;
+  transition: background 0.2s ease, color 0.2s ease, border-color 0.2s ease;
+}
+
+.rag-plugin__btn:hover:not(:disabled) {
+  border-color: var(--b3-theme-primary);
+  color: var(--b3-theme-primary);
+}
+
+.rag-plugin__btn:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+.rag-plugin__btn--secondary {
+  background: transparent;
+}
+
+.rag-plugin__btn--primary {
+  background: var(--b3-theme-primary);
+  border-color: var(--b3-theme-primary);
+  color: var(--b3-theme-on-primary);
+}
+
+.rag-plugin__btn--primary:hover:not(:disabled) {
+  background: var(--b3-theme-primary-light);
+  border-color: var(--b3-theme-primary-light);
+  color: var(--b3-theme-on-primary);
+}
+
+.rag-plugin__icon-btn {
+  border: none;
+  background: transparent;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 4px;
+  border-radius: 6px;
+  cursor: pointer;
+  transition: background 0.2s ease;
+}
+
+.rag-plugin__icon-btn:hover {
+  background: var(--b3-theme-surface-hover);
+}
+
+.rag-plugin__icon {
+  width: 16px;
+  height: 16px;
+  fill: currentColor;
+}
+
+.rag-plugin__docs {
+  padding: 10px 12px;
+  border-bottom: 1px solid var(--b3-border-color);
+  max-height: 160px;
+  overflow: hidden;
+}
+
+.rag-plugin__docs-header {
+  font-size: 12px;
+  color: var(--b3-theme-on-surface);
+  margin-bottom: 6px;
+}
+
+.rag-plugin__docs-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  max-height: 120px;
+  overflow-y: auto;
+  padding-right: 4px;
+}
+
+.rag-plugin__doc {
+  display: grid;
+  grid-template-columns: 1fr auto auto;
+  align-items: center;
+  gap: 8px;
+  padding: 8px;
+  border-radius: 8px;
+  background: var(--b3-theme-surface);
+  border: 1px solid transparent;
+}
+
+.rag-plugin__doc:hover {
+  border-color: var(--b3-theme-primary-light);
+}
+
+.rag-plugin__doc-meta {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.rag-plugin__doc-name {
+  font-weight: 600;
+  color: var(--b3-theme-on-background);
+}
+
+.rag-plugin__doc-path {
+  font-size: 11px;
+  color: var(--b3-theme-on-surface);
+  opacity: 0.8;
+}
+
+.rag-plugin__badge {
+  font-size: 11px;
+  color: var(--b3-theme-on-primary);
+  background: var(--b3-theme-primary);
+  border-radius: 999px;
+  padding: 2px 8px;
+  justify-self: flex-start;
+}
+
+.rag-plugin__messages {
+  flex: 1;
+  overflow-y: auto;
+  padding: 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.rag-plugin__empty {
+  font-size: 12px;
+  color: var(--b3-theme-on-surface);
+  text-align: center;
+  padding: 24px 12px;
+  background: var(--b3-theme-surface);
+  border-radius: 10px;
+}
+
+.rag-plugin__message {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  border-radius: 12px;
+  padding: 10px 12px;
+  line-height: 1.6;
+}
+
+.rag-plugin__message--user {
+  align-self: flex-end;
+  background: var(--b3-theme-primary-light);
+  color: var(--b3-theme-on-primary);
+  max-width: 85%;
+}
+
+.rag-plugin__message--assistant {
+  align-self: flex-start;
+  background: var(--b3-theme-surface);
+  border: 1px solid var(--b3-border-color);
+  max-width: 100%;
+}
+
+.rag-plugin__message-body {
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+.rag-plugin__context {
+  background: var(--b3-theme-background);
+  border-radius: 10px;
+  border: 1px solid var(--b3-border-color);
+  padding: 8px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.rag-plugin__context-title {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--b3-theme-on-background);
+}
+
+.rag-plugin__context-item {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 8px;
+  border-radius: 8px;
+  background: var(--b3-theme-surface);
+}
+
+.rag-plugin__context-header {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--b3-theme-on-background);
+}
+
+.rag-plugin__context-body {
+  font-size: 12px;
+  color: var(--b3-theme-on-surface);
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+.rag-plugin__context-score {
+  font-size: 11px;
+  color: var(--b3-theme-primary);
+  opacity: 0.8;
+}
+
+.rag-plugin__form {
+  padding: 12px;
+  border-top: 1px solid var(--b3-border-color);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.rag-plugin__input {
+  width: 100%;
+  min-height: 70px;
+  max-height: 140px;
+  resize: vertical;
+  border-radius: 8px;
+  border: 1px solid var(--b3-border-color);
+  padding: 8px;
+  background: var(--b3-theme-surface);
+  color: var(--b3-theme-on-surface);
+  font-family: inherit;
+}
+
+.rag-plugin__form-actions {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.rag-plugin__hint {
+  font-size: 11px;
+  color: var(--b3-theme-on-surface);
+  opacity: 0.7;
 }

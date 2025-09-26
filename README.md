@@ -1,178 +1,75 @@
-[中文](https://github.com/siyuan-note/plugin-sample/blob/main/README_zh_CN.md)
+[中文](README_zh_CN.md)
 
-# SiYuan plugin sample
+# SiYuan AI RAG
 
-## Get started
+SiYuan AI RAG is a document-aware chat assistant that lives in the SiYuan sidebar. It turns your notebooks into a retrievable knowledge base powered by Retrieval-Augmented Generation (RAG). The plugin keeps an on-device chunk store, retrieves the most relevant passages, optionally re-ranks them, and sends the final prompt to the large language model of your choice.
 
-* Make a copy of this repo as a template with the <kbd>Use this template</kbd> button, please note that the repo name
-  must be the same as the plugin name, the default branch must be `main`
-* Clone your repo to a local development folder. For convenience, you can place this folder in
-  your `{workspace}/data/plugins/` folder
-* Install [NodeJS](https://nodejs.org/en/download) and [pnpm](https://pnpm.io/installation), then run `pnpm i` in the
-  command line under your repo folder
-* Execute `pnpm run dev` for real-time compilation
-* Open SiYuan marketplace and enable plugin in downloaded tab
+## Highlights
 
-## Development
+- 📚 **Document-grounded chat** – converse inside a dedicated dock that always cites the passages used for each reply.
+- 🔌 **Bring your own models** – configure independent endpoints and API keys for Chat LLM, Embedding model, and Rerank model.
+- 🧱 **Flexible chunking** – tune chunk size, overlap, and top-k retrieval directly from the settings panel.
+- 🗂️ **Per-document control** – index, re-index, and remove documents with one click; the plugin caches hashes to skip unchanged files.
+- 🧠 **RAG-Anything compatible** – pair the plugin with the [RAG-Anything](https://github.com/HKUDS/RAG-Anything) toolkit for production-grade parsing and multimodal support.
 
-* i18n/*
-* icon.png (160*160)
-* index.css
-* index.js
-* plugin.json
-* preview.png (1024*768)
-* README*.md
-* [Fontend API](https://github.com/siyuan-note/petal)
-* [Backend API](https://github.com/siyuan-note/siyuan/blob/master/API.md)
+## Installation
 
-## I18n
+1. Clone or download this repository into `data/plugins/` under your SiYuan workspace.
+2. Install dependencies with `pnpm install` and run `pnpm run dev` for live bundling while developing.
+3. Enable **SiYuan AI RAG** from *Settings → Bazaar → Installed* (or via the marketplace once published).
 
-In terms of internationalization, our main consideration is to support multiple languages. Specifically, we need to
-complete the following tasks:
+For production builds run `pnpm run build` and copy the generated `package.zip` to your release artifacts.
 
-* Meta information about the plugin itself, such as plugin description and readme
-    * `description` and `readme` fields in plugin.json, and the corresponding README*.md file
-* Text used in the plugin, such as button text and tooltips
-    * src/i18n/*.json language configuration files
-    * Use `this.i18.key` to get the text in the code
-* Finally, declare the language supported by the plugin in the `i18n` field in plugin.json
+## Configuration
 
-It is recommended that the plugin supports at least English and Simplified Chinese, so that more people can use it more
-conveniently.
+Open the plugin settings (⚙ button in the dock or *Settings → Plugins → SiYuan AI RAG*):
 
-## plugin.json
+| Setting | Description |
+| --- | --- |
+| ChatLLM API 地址 / Key | REST endpoint and key for your chat completion service (OpenAI-compatible JSON format recommended). |
+| Embedding API 地址 / Key | Endpoint that accepts `{ "input": [text...] }` and returns vectors (`data[].embedding`, `embeddings`, or a raw list). |
+| Rerank API 地址 / Key | Optional. Provide `{ "query": string, "documents": string[] }` and receive `{ index, score }` pairs for reordering. |
+| 切分长度 / 重叠 | Character-based chunking parameters used when indexing docs. |
+| 检索条数 | Number of candidates kept before optional re-ranking. |
+| 系统提示词 | Default system prompt passed to your Chat LLM. |
 
-```json
-{
-  "name": "plugin-sample",
-  "author": "Vanessa",
-  "url": "https://github.com/siyuan-note/plugin-sample",
-  "version": "0.1.3",
-  "minAppVersion": "2.8.8",
-  "backends": ["windows", "linux", "darwin"],
-  "frontends": ["desktop"],
-  "displayName": {
-    "default": "Plugin Sample",
-    "zh_CN": "插件示例"
-  },
-  "description": {
-    "default": "This is a plugin sample",
-    "zh_CN": "这是一个插件示例"
-  },
-  "readme": {
-    "default": "README.md",
-    "zh_CN": "README_zh_CN.md"
-  },
-  "funding": {
-    "openCollective": "",
-    "patreon": "",
-    "github": "",
-    "custom": [
-      "https://ld246.com/sponsor"
-    ]
-  },
-  "keywords": [
-    "sample", "示例"
-  ]
-}
-```
+Changes are persisted immediately after pressing **Save**.
 
-* `name`: Plugin name, must be the same as the repo name, and must be unique globally (no duplicate plugin names in the
-  marketplace)
-* `author`: Plugin author name
-* `url`: Plugin repo URL
-* `version`: Plugin version number, it is recommended to follow the [semver](https://semver.org/) specification
-* `minAppVersion`: Minimum version number of SiYuan required to use this plugin
-* `disabledInPublish`: Whether to diable the plugin in publish service
-* `backends`: Backend environment required by the plugin, optional values are `windows`, `linux`, `darwin`, `docker`, `android`, `ios`, `harmony` and `all`
-  * `windows`: Windows desktop
-  * `linux`: Linux desktop
-  * `darwin`: macOS desktop
-  * `docker`: Docker
-  * `android`: Android APP
-  * `ios`: iOS APP
-  * `harmony`: HarmonyOS APP
-  * `all`: All environments
-* `frontends`: Frontend environment required by the plugin, optional values are `desktop`, `desktop-window`, `mobile`, `browser-desktop`, `browser-mobile` and `all`
-  * `desktop`: Desktop
-  * `desktop-window`: Desktop window converted from tab
-  * `mobile`: Mobile APP
-  * `browser-desktop`: Desktop browser
-  * `browser-mobile`: Mobile browser
-  * `all`: All environments
-* `displayName`: Template display name, mainly used for display in the marketplace list, supports multiple languages
-    * `default`: Default language, must exist
-    * `zh_CN`, `en_US` and other languages: optional, it is recommended to provide at least Chinese and English
-* `description`: Plugin description, mainly used for display in the marketplace list, supports multiple languages
-    * `default`: Default language, must exist
-    * `zh_CN`, `en_US` and other languages: optional, it is recommended to provide at least Chinese and English
-* `readme`: readme file name, mainly used to display in the marketplace details page, supports multiple languages
-    * `default`: Default language, must exist
-    * `zh_CN`, `en_US` and other languages: optional, it is recommended to provide at least Chinese and English
-* `funding`: Plugin sponsorship information
-    * `openCollective`: Open Collective name
-    * `patreon`: Patreon name
-    * `github`: GitHub login name
-    * `custom`: Custom sponsorship link list
-* `keywords`: Search keyword list, used for marketplace search function
+## Using the Sidebar Assistant
 
-## Package
+1. Open the document you want to chat about.
+2. Click **索引当前文档**. The plugin exports Markdown via `/api/export/exportMdContent`, chunks it, and stores embeddings locally.
+3. Ask a question in the chat area. The assistant retrieves the most relevant snippets, re-ranks them if configured, and sends the composed prompt to your Chat LLM.
+4. Each answer displays the supporting snippets, including similarity scores and document titles.
 
-No matter which method is used to compile and package, we finally need to generate a package.zip, which contains at
-least the following files:
+You can clear the entire vector store or remove individual documents at any time. The store is cached via `plugin.saveData` and lives inside your SiYuan workspace (no external database required, though you can back it up like any other plugin data).
 
-* i18n/*
-* icon.png (160*160)
-* index.css
-* index.js
-* plugin.json
-* preview.png (1024*768)
-* README*.md
+## Pairing with RAG-Anything
 
-## List on the marketplace
+[RAG-Anything](https://github.com/HKUDS/RAG-Anything) offers rich document parsing, multimodal extraction, and LightRAG integrations. To use it alongside this plugin:
 
-* `pnpm run build` to generate package.zip
-* Create a new GitHub release using your new version number as the "Tag version". See here for an
-  example: https://github.com/siyuan-note/plugin-sample/releases
-* Upload the file package.zip as binary attachments
-* Publish the release
+1. Install the library: `pip install "raganything[all]"` (Python ≥3.9).
+2. Run or expose a service that provides:
+   - An embedding endpoint (e.g., FastAPI route calling `openai_embed`).
+   - An optional rerank endpoint (e.g., LightRAG hybrid reranker).
+   - A chat endpoint backed by your preferred LLM (`openai_complete_if_cache` works with any OpenAI-compatible provider).
+3. Configure the service URLs in the plugin settings. The plugin sends plain JSON so it can talk to uvicorn/FastAPI, Flask, or RAG-Anything’s `uv run` examples out of the box.
 
-If it is the first release, please create a pull request to
-the [Community Bazaar](https://github.com/siyuan-note/bazaar) repository and modify the plugins.json file in it. This
-file is the index of all community plugin repositories, the format is:
+> Tip: store your vector and parser artifacts inside `data/assets/` (or another synced folder) when running RAG-Anything to keep everything alongside your notes.
 
-```json
-{
-  "repos": [
-    "username/reponame"
-  ]
-}
-```
+## Data Model
 
-After the PR is merged, the bazaar will automatically update the index and deploy through GitHub Actions. When releasing
-a new version of the plugin in the future, you only need to follow the above steps to create a new release, and you
-don't need to PR the community bazaar repo.
+- **Storage** – vectors, metadata, and document hashes are stored under the plugin’s data namespace via `saveData`.
+- **Retrieval** – cosine similarity with normalized embeddings, optional rerank hook.
+- **Prompting** – context snippets are enumerated (`【片段 n】`) and prepended to the user question before hitting the Chat API.
 
-Under normal circumstances, the community bazaar repo will automatically update the index and deploy every hour,
-and you can check the deployment status at https://github.com/siyuan-note/bazaar/actions.
+## Development Notes
 
-## Developer's Guide
+- The UI is written in TypeScript and uses plain DOM APIs to avoid framework overhead.
+- Styling resides in `src/index.scss` and follows the SiYuan design tokens (`--b3-*`).
+- All kernel interactions use official APIs (currently only `/api/export/exportMdContent`).
+- Cosine similarity and chunking run entirely on the client; feel free to replace them with Milvus/Faiss-backed services if you need larger-scale retrieval.
 
-Developers need to pay attention to the following specifications.
+## License
 
-### 1. File Reading and Writing Specifications
-
-If plugins or external extensions require direct reading or writing of files under the `data` directory, please use the kernel API to achieve this. **Do not call `fs` or other electron or nodejs APIs directly**, as it may result in data loss during synchronization and cause damage to cloud data.
-
-Related APIs can be found at: `/api/file/*` (e.g., `/api/file/getFile`).
-
-### 2. Daily Note Attribute Specifications
-
-When creating a daily note in SiYuan, a custom-dailynote-yyyymmdd attribute will be automatically added to the document to distinguish it from regular documents.
-
-> For more details, please refer to [Github Issue #9807](https://github.com/siyuan-note/siyuan/issues/9807).
-
-Developers should pay attention to the following when developing the functionality to manually create Daily Notes:
-
-* If `/api/filetree/createDailyNote` is called to create a daily note, the attribute will be automatically added to the document, and developers do not need to handle it separately
-* If a document is created manually by developer's code (e.g., using the `createDocWithMd` API to create a daily note), please manually add this attribute to the document
+This project inherits the MIT license from the original template. See [LICENSE](LICENSE) for details.
